@@ -9,32 +9,34 @@
     name:
       - ca-certificates
       - curl
+      # deb822_repository en a besoin pour analyser le fichier .sources.
+      - python3-debian
     state: present
   become: true
 
-- name: Create the keyrings directory
+# L'ancien provisioning Lima écrivait /etc/apt/sources.list.d/docker.list
+# (format une-ligne) : on le retire pour ne pas finir avec deux définitions
+# du même dépôt une fois le fichier .sources ci-dessous en place.
+- name: Remove the legacy one-line Docker apt source (superseded below)
   ansible.builtin.file:
-    path: /etc/apt/keyrings
-    state: directory
-    mode: "0755"
+    path: /etc/apt/sources.list.d/docker.list
+    state: absent
   become: true
 
-- name: Download Docker's official GPG key
-  ansible.builtin.get_url:
-    url: https://download.docker.com/linux/ubuntu/gpg
-    dest: /etc/apt/keyrings/docker.asc
-    mode: "0644"
-    force: false
-  become: true
-
-- name: Add the Docker apt repository
-  ansible.builtin.apt_repository:
-    repo: >-
-      deb [arch={{ (ansible_architecture == 'aarch64') | ternary('arm64', 'amd64') }}
-      signed-by=/etc/apt/keyrings/docker.asc]
-      https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable
-    filename: docker
-    state: present
+# ansible.builtin.apt_repository est déprécié (retrait prévu en
+# ansible-core 2.25, signalé par --syntax-check le 2026-11-17) : on passe
+# directement au format deb822 recommandé. signed_by accepte une URL de clé
+# GPG et télécharge/écrit lui-même le trousseau — plus besoin de le gérer à
+# la main dans /etc/apt/keyrings.
+- name: Add the Docker apt repository (deb822 format)
+  ansible.builtin.deb822_repository:
+    name: docker
+    types: deb
+    uris: https://download.docker.com/linux/ubuntu
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: stable
+    architectures: "{{ (ansible_facts['architecture'] == 'aarch64') | ternary('arm64', 'amd64') }}"
+    signed_by: https://download.docker.com/linux/ubuntu/gpg
   become: true
 
 - name: Install Docker Engine and the Compose plugin

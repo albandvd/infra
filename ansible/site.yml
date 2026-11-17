@@ -4,10 +4,20 @@
 - name: Configure the homelab VM
   hosts: homelab-vm
   gather_facts: true
+  # Chaque rôle est explicitement tagué de son propre nom : --tags ne
+  # propage pas automatiquement le nom du rôle (confirmé en testant
+  # --list-tasks le 2026-11-17). `make bootstrap` s'appuie sur --tags
+  # ssh_host_key pour sa première passe.
   roles:
-    - base
-    - ssh_host_key
-    - docker
-    - tailscale
-    - deploy
-    - stack
+    - role: base
+      tags: base
+    - role: ssh_host_key
+      tags: ssh_host_key
+    - role: docker
+      tags: docker
+    - role: tailscale
+      tags: tailscale
+    - role: deploy
+      tags: deploy
+    - role: stack
+      tags: stack

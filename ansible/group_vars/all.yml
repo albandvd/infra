@@ -26,5 +26,16 @@ homelab_deploy_script: /usr/local/bin/homelab-deploy
 #
 # `make bootstrap` (VM neuve, pas encore sur le tailnet) surcharge entièrement
 # ansible_ssh_common_args pour y ajouter le ProxyJump par le Mac mini : il doit
-# alors répéter ces deux options lui-même (voir le Makefile).
-ansible_ssh_common_args: "-o UserKnownHostsFile={{ playbook_dir }}/files/known_hosts -o StrictHostKeyChecking=yes"
+# alors répéter ces trois options lui-même (voir le Makefile).
+#
+# HostKeyAlias=homelab-vm : confirmé le 2026-11-17 en testant contre la VM
+# réelle — sans cette option, ssh recherche/enregistre la clé sous l'adresse
+# Tailscale RÉSOLUE (100.73.38.95), pas sous le nom "homelab-vm" que porte
+# notre known_hosts dédié, et la vérification stricte échoue. L'alias fixe
+# le nom de recherche indépendamment de l'adresse réellement jointe — donc
+# aussi indépendamment d'un futur changement d'IP Tailscale après une
+# reconstruction.
+ansible_ssh_common_args: >-
+  -o UserKnownHostsFile={{ playbook_dir }}/files/known_hosts
+  -o StrictHostKeyChecking=yes
+  -o HostKeyAlias=homelab-vm
