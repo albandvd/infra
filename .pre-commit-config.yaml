@@ -1,0 +1,7 @@
+# Installation (une fois) : pre-commit install
+# Detecte les secrets en clair avant qu'ils n'atteignent un commit.
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks

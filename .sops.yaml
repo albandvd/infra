@@ -1,0 +1,10 @@
+# Tout fichier sous secrets/ (suffixe .sops.yaml) est chiffré pour la clé
+# publique age ci-dessous. La clé PRIVÉE correspondante vit uniquement dans
+# Bitwarden et dans ~/.config/sops/age/keys.txt sur le MacBook — jamais dans
+# ce repo, jamais affichée par Claude.
+#
+# Valeur à remplacer dès que la clé age existe (voir README > Secrets) :
+# âge public, pas de danger à la committer en clair.
+creation_rules:
+  - path_regex: ^secrets/.*\.sops\.ya?ml$
+    age: AGE_PUBLIC_KEY_EN_ATTENTE

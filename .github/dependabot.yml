@@ -1,0 +1,17 @@
+version: 2
+updates:
+  # Actions utilisées par les workflows d'infra (deploy.yml, gitleaks.yml).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  # Images Docker du socle (Traefik, Sablier, Uptime Kuma, cloudflared,
+  # socket-proxy) et de la démo whoami.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /examples/whoami
+    schedule:
+      interval: weekly
