@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Forced command de la clé SSH de la CI (voir le rôle Ansible `deploy`).
+# OpenSSH ignore toute commande demandée par le client et lance CE script à
+# la place, avec SSH_ORIGINAL_COMMAND = ce que le client a réellement
+# demandé. C'est la SEULE chose que GitHub Actions peut exécuter sur cette
+# VM : pas de shell, pas d'argument libre.
+#
+# Contrat : "<app> <sha40>", rien d'autre. Toute déviation -> code 2.
+
+set -euo pipefail
+
+usage() {
+  echo "usage: <app> <sha40>" >&2
+  exit 2
+}
+
+if [ -z "${SSH_ORIGINAL_COMMAND:-}" ]; then
+  usage
+fi
+
+# Exactement deux mots. Un de plus (ou de moins) -> refus : pas d'argument
+# caché, pas d'injection via un troisième mot inattendu.
+read -r -a ARGS <<< "$SSH_ORIGINAL_COMMAND"
+if [ "${#ARGS[@]}" -ne 2 ]; then
+  usage
+fi
+APP="${ARGS[0]}"
+SHA="${ARGS[1]}"
+
+if ! [[ "$APP" =~ ^[a-z0-9][a-z0-9._-]{0,99}$ ]]; then
+  echo "app invalide: $APP" >&2
+  exit 2
+fi
+if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "sha invalide: $SHA" >&2
+  exit 2
+fi
+
+APP_DIR="/srv/apps/$APP"
+REMOTE="https://github.com/albandvd/$APP.git"
+
+mkdir -p "$APP_DIR"
+cd "$APP_DIR"
+
+if [ ! -d .git ]; then
+  git init -q
+  git remote add origin "$REMOTE"
+fi
+
+git fetch --depth 1 origin "$SHA"
+# --force : écrase les fichiers suivis modifiés localement.
+# --detach : jamais sur une branche, toujours exactement ce commit construit
+# par la CI. --force ne touche pas aux fichiers NON suivis (le .env posé par
+# Ansible, par exemple) : git checkout ne supprime jamais ce qu'il ne suit pas.
+git checkout --force --detach FETCH_HEAD
+
+export IMAGE_TAG="sha-$SHA"
+docker compose -f docker-compose.prod.yml pull
+docker compose -f docker-compose.prod.yml up -d --remove-orphans
+docker image prune -f

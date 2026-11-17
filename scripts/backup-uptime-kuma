@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Sauvegarde/restauration du volume Uptime Kuma, vers/depuis le MacBook.
+# Hors repo volontairement (donnée applicative, pas de la config versionnée).
+#
+# Usage:
+#   scripts/backup-uptime-kuma backup
+#   scripts/backup-uptime-kuma restore <archive.tar.gz>
+set -euo pipefail
+
+VOLUME="infra_uptime-kuma-data"
+BACKUP_DIR="${HOMELAB_BACKUP_DIR:-$HOME/homelab-backups/uptime-kuma}"
+ACTION="${1:-}"
+
+mkdir -p "$BACKUP_DIR"
+
+case "$ACTION" in
+  backup)
+    TS=$(date -u +%Y%m%dT%H%M%SZ)
+    DEST="$BACKUP_DIR/uptime-kuma-$TS.tar.gz"
+    echo "Sauvegarde de $VOLUME vers $DEST ..."
+    ssh homelab-vm "docker run --rm -v ${VOLUME}:/data:ro alpine:3.21 tar -czf - -C /data ." > "$DEST"
+    echo "OK : $DEST ($(du -h "$DEST" | cut -f1))"
+    ;;
+  restore)
+    ARCHIVE="${2:?usage: scripts/backup-uptime-kuma restore <archive.tar.gz>}"
+    if [ ! -f "$ARCHIVE" ]; then
+      echo "archive introuvable : $ARCHIVE" >&2
+      exit 1
+    fi
+    echo "ATTENTION : ceci écrase le contenu actuel de $VOLUME sur la VM."
+    read -r -p "Continuer ? [y/N] " CONFIRM
+    [ "$CONFIRM" = "y" ] || { echo "annulé"; exit 1; }
+    echo "Arrêt d'Uptime Kuma..."
+    ssh homelab-vm "cd ~/infra && docker compose stop uptime-kuma"
+    echo "Restauration..."
+    # Les trois motifs couvrent : entrées visibles, dotfiles (hors . et ..),
+    # et dotfiles de plus d'un caractère — le trio standard pour vider un
+    # répertoire sans toucher à . ni ..
+    ssh homelab-vm "docker run --rm -i -v ${VOLUME}:/data alpine:3.21 sh -c 'rm -rf /data/* /data/.[!.]* /data/..?* 2>/dev/null; tar -xzf - -C /data'" < "$ARCHIVE"
+    echo "Redémarrage..."
+    ssh homelab-vm "cd ~/infra && docker compose up -d uptime-kuma"
+    echo "OK"
+    ;;
+  *)
+    echo "usage: scripts/backup-uptime-kuma backup|restore [archive.tar.gz]" >&2
+    exit 2
+    ;;
+esac

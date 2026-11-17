@@ -1,0 +1,100 @@
+# Workflow réutilisable : construit l'image ARM64 d'un projet, la pousse sur
+# GHCR, puis demande à la VM de se redéployer sur ce commit exact.
+#
+# Un projet l'appelle avec (voir README > "Add a new demo") :
+#   jobs:
+#     deploy:
+#       uses: albandvd/infra/.github/workflows/deploy.yml@main
+#       permissions:
+#         contents: read
+#         packages: write
+#         id-token: write
+#       secrets:
+#         DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+name: Build and deploy
+
+on:
+  workflow_call:
+    inputs:
+      context:
+        description: "Contexte de build Docker"
+        type: string
+        default: "."
+      dockerfile:
+        description: "Chemin du Dockerfile"
+        type: string
+        default: "./Dockerfile"
+    secrets:
+      DEPLOY_SSH_KEY:
+        required: true
+
+# Un déploiement à la fois par repo appelant ; jamais annulé en cours (un
+# déploiement interrompu à mi-chemin laisserait la VM dans un état incertain).
+concurrency:
+  group: deploy-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Natif ARM64 : pas de QEMU, la VM cible est elle-même ARM64.
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      image: ${{ steps.vars.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Compute the (lowercase) image name
+        id: vars
+        run: |
+          echo "image=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v4.4.1
+
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: linux/arm64
+          push: true
+          tags: |
+            ${{ steps.vars.outputs.image }}:sha-${{ github.sha }}
+            ${{ steps.vars.outputs.image }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      # Identité fédérée : pas de client OAuth ni de clé d'auth stockés dans
+      # GitHub. Tailscale valide le jeton OIDC signé par GitHub pour CE repo
+      # et CETTE ref (voir le trust credential dans la console Tailscale),
+      # et accorde tag:ci — qui ne peut joindre homelab-vm qu'en tcp:22
+      # (politique du tailnet, pas de ce workflow).
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v4.4.0
+        with:
+          oauth-client-id: "TS_OIDC_CLIENT_ID_A_REMPLIR"
+          audience: "TS_OIDC_AUDIENCE_A_REMPLIR"
+          tags: tag:ci
+
+      - name: Deploy (forced command on the VM validates everything else)
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SHA: ${{ github.sha }}
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "$DEPLOY_SSH_KEY" > ~/.ssh/homelab_deploy
+          chmod 600 ~/.ssh/homelab_deploy
+          # Clé d'hôte stable, posée par le rôle Ansible ssh_host_key : même
+          # ligne que ansible/files/known_hosts. Pas un secret.
+          echo "homelab-vm.taildce129.ts.net ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIH1Ul2ViiI+yyA665XH9lySSEj/N3AzS1grEgMyg26JW" > ~/.ssh/known_hosts
+          APP="$(basename '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')"
+          ssh -i ~/.ssh/homelab_deploy -o StrictHostKeyChecking=yes \
+            "deploy@homelab-vm.taildce129.ts.net" "$APP $SHA"

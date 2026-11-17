@@ -175,11 +175,35 @@ cloudflared), a strict `Referrer-Policy`, a closed `Permissions-Policy`, and no
 demo is a leaf hostname, so it would buy nothing and commit their subdomains
 for a year.
 
+**CI can run exactly one thing, on its own account.** The `deploy` user has
+no password and a `nologin` shell; its only authorized key carries `restrict,
+command="/usr/local/bin/homelab-deploy"` — OpenSSH ignores whatever command
+the client asked for and runs that script instead, every time, no exceptions.
+The script itself re-validates both arguments against a strict regex before
+touching anything (see `scripts/homelab-deploy`). On top of that, Tailscale's
+ACLs let `tag:ci` reach `tag:homelab` on `tcp:22` only — nothing else, in
+either direction — so even a fully leaked CI SSH *and* Tailscale credential
+still can't reach the Traefik dashboard, Uptime Kuma's admin port, or
+anything else bound to the VM's loopback. And GitHub Actions never holds a
+Tailscale credential at all: it authenticates by workload identity
+federation, trading a GitHub-signed OIDC token (scoped to this exact repo and
+branch) for Tailscale access, each run.
+
 ## Adding a demo
 
-A demo is its own Compose project, in its own directory, on the external
-`proxy` network. `examples/whoami/docker-compose.yml` is the working template —
-copy it. The minimum:
+Since step 6, a demo is its own **GitHub repository** that deploys itself: a
+`git push` to `main` builds its image and redeploys it, via the reusable
+workflow this repo publishes. Nothing is run by hand on the VM. `homepage`
+(static, always on) and `examples/whoami/` (the Sablier-managed template) are
+the two references.
+
+A new demo repo needs four things:
+
+**1. `Dockerfile`** — anything that serves on a port, built for `linux/arm64`
+(the build job targets that platform natively).
+
+**2. `docker-compose.prod.yml`** at the repo root — this is what the VM
+actually runs; it is *not* `docker-compose.yml` from local dev:
 
 ```yaml
 networks:
@@ -188,20 +212,18 @@ networks:
 
 services:
   ospf:
-    image: ghcr.io/me/ospf-demo:1.4.2   # always pin a version
-    restart: unless-stopped             # unless-stopped, never always:
-                                        # Sablier must be able to keep it stopped
+    image: ghcr.io/albandvd/ospf:${IMAGE_TAG:-latest}  # set by the deploy script
+    restart: unless-stopped        # unless-stopped, never always:
+                                    # Sablier must be able to keep it stopped
     networks: [proxy]
     mem_limit: 512m
-    healthcheck:                        # lets Sablier know when it is really ready
+    healthcheck:                    # lets Sablier know when it is really ready
       test: ["CMD", "/app/healthcheck"]
       interval: 5s
     labels:
-      # Sablier: which container to manage, under which group name
       - sablier.enable=true
       - sablier.group=ospf
 
-      # The Sablier middleware for this demo
       - traefik.http.middlewares.ospf-sablier.plugin.sablier.group=ospf
       - traefik.http.middlewares.ospf-sablier.plugin.sablier.sablierUrl=http://sablier:10000
       - traefik.http.middlewares.ospf-sablier.plugin.sablier.sessionDuration=10m
@@ -209,7 +231,6 @@ services:
       # Keep monitoring probes from holding the demo awake forever
       - traefik.http.middlewares.ospf-sablier.plugin.sablier.ignoreUserAgent[0]=(?i)uptime-kuma
 
-      # Traefik routing
       - traefik.enable=true
       - traefik.docker.allownonrunning=true
       - traefik.http.routers.ospf.rule=Host(`ospf.albandavid.com`)
@@ -218,8 +239,55 @@ services:
       - traefik.http.services.ospf.loadbalancer.server.port=8080
 ```
 
-Then: `cd examples/ospf && docker compose up -d`. No Cloudflare change is
-needed — the tunnel already routes `*.albandavid.com` to Traefik.
+A page meant to stay always on (like `homepage`) simply drops every
+`sablier.*` label and the matching middleware — see
+`docker-compose.prod.yml` in `albandvd/homepage` for that shorter shape.
+
+**3. The calling workflow**, e.g. `.github/workflows/deploy.yml` in the demo's
+own repo:
+
+```yaml
+name: Build and deploy
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy:
+    uses: albandvd/infra/.github/workflows/deploy.yml@main
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    secrets:
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+```
+
+**4. The deploy secret**, once per repo: `scripts/add-deploy-secret <owner/repo>`
+from this repo (reuses the one CI keypair; nothing to generate per project).
+
+That's it — no Cloudflare change (the tunnel already routes
+`*.albandavid.com` to Traefik) and nothing to touch on the VM. The first push
+to `main` creates `/srv/apps/<repo>` there automatically.
+
+### What actually happens on push
+
+1. GitHub builds the image natively on an arm64 runner and pushes
+   `ghcr.io/albandvd/<repo>:sha-<commit>` and `:latest`.
+2. The `deploy` job authenticates to Tailscale via OIDC (workload identity
+   federation — no stored Tailscale credential in the demo repo at all), then
+   SSHes to `deploy@homelab-vm.<tailnet>.ts.net` as `<repo> <commit-sha>`.
+3. On the VM, that SSH key can run **exactly one thing**:
+   `/usr/local/bin/homelab-deploy` (an OpenSSH forced command — see
+   `scripts/homelab-deploy`). It validates both arguments strictly, fetches
+   that exact commit into `/srv/apps/<repo>` (`git fetch --depth 1` +
+   `checkout --force --detach`, which never touches untracked files like a
+   per-app `.env`), then `docker compose -f docker-compose.prod.yml pull && up
+   -d --remove-orphans`.
+
+A broken workflow run can, at worst, fail to deploy *that* repo. It has no
+access to anything else on the VM — not the socle, not another app's
+`.env`, not a shell.
 
 ### Why `traefik.docker.allownonrunning=true`
 
@@ -246,66 +314,93 @@ demos should.
 
 ## Deploying
 
-Changes are made in this repository, committed, pushed to `main`, then pulled
-on the VM. **Never edit a tracked file directly on the VM.** The one file that
-lives only there is `~/infra/.env`, which is not tracked.
+Two different mechanisms, by design — a broken demo workflow must never be
+able to touch the socle:
+
+- **This repo (the socle)**: Ansible, run by hand from the MacBook. Change a
+  file here, commit, push to `main`, then `make apply`. CI never touches
+  `infra` at all.
+- **A demo**: `git push` to its own repo's `main`. See "Adding a demo" above.
 
 ```bash
-# on the VM
-cd ~/infra && git pull && docker compose up -d
-
-# a demo is its own project
-cd ~/infra/examples/whoami && docker compose up -d
+make apply     # applies ansible/site.yml to the already-provisioned VM
+make check     # same, but --check --diff: shows what would change
 ```
+
+`make apply` is idempotent: run it twice, the second run reports `changed=0`.
+
+## Secrets (SOPS + age)
+
+Every secret this repo needs lives encrypted under `secrets/*.sops.yaml`
+(see `secrets/README.md` for what each file holds). The private age key that
+decrypts them exists in exactly two places: Bitwarden, and
+`~/.config/sops/age/keys.txt` on the MacBook. It is never generated, read, or
+displayed by anything other than the person running these commands by hand.
+
+```bash
+age-keygen -o ~/.config/sops/age/keys.txt
+```
+
+Edit a secret: `sops secrets/<file>.sops.yaml` — opens the decrypted content
+in `$EDITOR`, re-encrypts on save. Decryption only ever happens on the
+MacBook (the Ansible controller): `community.sops`'s `load_vars` action
+decrypts a file locally and the result is pushed to the VM only by tasks
+that are explicitly marked `no_log: true`, so it never appears in Ansible's
+own output.
+
+A pre-commit hook (`.pre-commit-config.yaml`, `pre-commit install` once) and
+a GitHub Action (`.github/workflows/gitleaks.yml`) both run
+[gitleaks](https://github.com/gitleaks/gitleaks) against every commit and
+the full history, as a safety net — this repo is public.
 
 ## Rebuilding from scratch
 
-1. **Create the VM.** From a clone of this repository on the Mac mini:
+Everything about the VM's configuration lives in `ansible/`, driven from the
+MacBook. `lima/homelab.yaml` only gives the VM its shape (CPU/RAM/disk, no
+shared folders) — nothing it provisions anymore.
+
+1. **Tools, once**: `brew install ansible sops age gitleaks pre-commit` (see
+   versions below), `ansible-galaxy collection install -r
+   ansible/requirements.yml` (also run automatically by every `make` target).
+
+2. **The age key**, if this MacBook doesn't have one yet (see "Secrets"
+   above) — restore it from Bitwarden rather than generating a new one, or
+   every `secrets/*.sops.yaml` file becomes unreadable.
+
+3. **Create the VM** on the Mac mini (`ssh homelab`, from a freshly pulled
+   clone of this repo):
 
    ```bash
    limactl start --name=homelab lima/homelab.yaml
    limactl autostart enable --condition=boot homelab
    ```
 
-   Provisioning installs Docker, a 2 GiB swap file, Tailscale and `ufw`
-   (inbound denied except SSH over Tailscale and from Lima's internal
-   network), then clones this repository to `~/infra`. It is idempotent and
-   replayed on every boot: later boots fast-forward the clone and bring the
-   stack up, once step 4 has been done.
+4. **Remove the old Tailscale node first**, if this is a genuine rebuild and
+   not a first install — otherwise the new VM registers as `homelab-vm-1`
+   and every hardcoded `homelab-vm.<tailnet>.ts.net` reference (the CI
+   workflow, `ansible/files/known_hosts`) breaks. In the Tailscale admin
+   console: the old `homelab-vm` node → Remove.
 
-   Lima keeps its own copy of the instance config in
-   `~/.lima/homelab/lima.yaml`. Editing `lima/homelab.yaml` here does **not**
-   affect an existing VM; apply it with `limactl edit homelab`, or recreate
-   the VM.
+5. **`make bootstrap`** from this repo on the MacBook. Discovers Lima's
+   current SSH port on the Mac mini, restores the pinned SSH host key,
+   joins Tailscale as `homelab-vm`, then runs the rest of `ansible/site.yml`
+   (Docker, the `deploy` user, cloning and starting the socle). See
+   `ansible/roles/` for exactly what each role does.
 
-2. **Connect Tailscale**, once: `sudo tailscale up`.
+6. **Restore Uptime Kuma's data**: `scripts/backup-uptime-kuma restore
+   <archive.tar.gz>` (see the latest archive under
+   `~/homelab-backups/uptime-kuma/` on the MacBook).
 
-3. **Create the `proxy` network.** Pin the subnet, so that the
-   `forwardedHeaders.trustedIPs` value in `traefik/traefik.yml` keeps matching
-   it:
+7. **`make apply` a second time** — should report `changed=0`.
 
-   ```bash
-   docker network create --subnet 172.18.0.0/16 proxy
-   ```
+8. **Cloudflare side** (dashboard, unchanged by a VM rebuild): a tunnel whose
+   public hostnames `albandavid.com` and `*.albandavid.com` point to
+   `http://traefik:80`, a `CNAME *` to the tunnel, "Always Use HTTPS"
+   enabled.
 
-4. **Write the secrets.** Copy `.env.example` to `~/infra/.env` and fill in
-   `CLOUDFLARE_TUNNEL_TOKEN` (Cloudflare Zero Trust → Networks → Tunnels →
-   your tunnel → Install connector). Never commit this file.
-
-5. **Start the stack**, then the demos:
-
-   ```bash
-   cd ~/infra && docker compose up -d
-   cd ~/infra/examples/whoami && docker compose up -d
-   ```
-
-6. **Cloudflare side** (dashboard, done once): a tunnel whose public hostnames
-   `albandavid.com` and `*.albandavid.com` point to `http://traefik:80`, a
-   `CNAME *` to the tunnel, and "Always Use HTTPS" enabled.
-
-7. **Uptime Kuma**, through `ssh -L 3001:127.0.0.1:3001 homelab-vm`: create the
-   admin account, the monitors, and a status page. Its slug is what makes
-   `https://status.albandavid.com/status/<slug>` public.
+Everything else — Docker, Tailscale, the `deploy` user and its forced
+command, the socle, the demos — comes back on its own. No command is ever
+typed by hand on the VM itself.
 
 ## Repository layout
 
@@ -315,6 +410,14 @@ traefik/traefik.yml         static config: entrypoints, providers, Sablier plugi
 traefik/dynamic/            file provider, mounted read-only: reusable middlewares
 sablier/sablier.yml         provider, inactivity window, waiting-page strategy
 examples/whoami/            the test demo, and the template for real ones
-lima/homelab.yaml           VM definition and provisioning
+lima/homelab.yaml           VM shape only — Ansible provisions everything else
+ansible/site.yml            the one playbook; roles/ has one role per concern
+ansible/files/known_hosts   the VM's pinned SSH host key — same line as deploy.yml
+secrets/*.sops.yaml         encrypted secrets (SOPS + age) — see secrets/README.md
+scripts/homelab-deploy      the CI's forced command: all it can ever run on the VM
+scripts/add-deploy-secret   wires a new demo repo's DEPLOY_SSH_KEY secret
+scripts/backup-uptime-kuma  backup/restore for the Uptime Kuma volume
+.github/workflows/deploy.yml  reusable build-and-deploy workflow, called by demo repos
 .env.example                names of the required variables, no values
+Makefile                     make bootstrap / apply / check — see `make help`
 ```
