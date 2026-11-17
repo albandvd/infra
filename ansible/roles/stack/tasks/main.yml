@@ -1,0 +1,51 @@
+---
+# Clone/mise à jour du socle, .env généré depuis SOPS, démarrage.
+
+- name: Clone infra (first run only)
+  ansible.builtin.git:
+    repo: https://github.com/albandvd/infra.git
+    dest: /home/adavid/infra
+    version: main
+    update: false
+  become: true
+  become_user: adavid
+
+- name: Update infra to the latest main (fast-forward only)
+  ansible.builtin.git:
+    repo: https://github.com/albandvd/infra.git
+    dest: /home/adavid/infra
+    version: main
+    force: false
+  become: true
+  become_user: adavid
+  register: infra_git
+
+- name: Decrypt the Cloudflare tunnel token
+  community.sops.load_vars:
+    file: "{{ playbook_dir }}/../secrets/cloudflare.sops.yaml"
+    name: cloudflare_secrets
+  no_log: true
+
+- name: Write ~/infra/.env (mode 600)
+  ansible.builtin.copy:
+    content: "CLOUDFLARE_TUNNEL_TOKEN={{ cloudflare_secrets.cloudflare_tunnel_token }}\n"
+    dest: /home/adavid/infra/.env
+    owner: adavid
+    group: adavid
+    mode: "0600"
+  become: true
+  no_log: true
+
+- name: Start the base layer
+  community.docker.docker_compose_v2:
+    project_src: /home/adavid/infra
+    state: present
+  become: true
+  become_user: adavid
+
+- name: Start the whoami demo
+  community.docker.docker_compose_v2:
+    project_src: /home/adavid/infra/examples/whoami
+    state: present
+  become: true
+  become_user: adavid

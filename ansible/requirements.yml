@@ -1,0 +1,15 @@
+---
+# Versions figées : `ansible-galaxy collection install -r requirements.yml`
+# (c'est ce que fait `make bootstrap` / `make apply` avant de jouer le playbook).
+collections:
+  # Vars plugin + lookup/filter/module pour décrypter des fichiers SOPS côté
+  # contrôleur. Vérifié sur la Galaxy API le 2026-11-17.
+  - name: community.sops
+    version: "2.5.1"
+  # Modules docker_container / docker_compose_v2 : utilisés par le rôle docker
+  # et par le rôle stack pour piloter `docker compose up -d`.
+  - name: community.docker
+    version: "5.4.0"
+  # Modules systemd/sysctl pour le rôle base (swap, vm.swappiness, ufw).
+  - name: ansible.posix
+    version: "2.2.2"

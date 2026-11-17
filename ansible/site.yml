@@ -1,0 +1,13 @@
+---
+# Playbook unique du homelab. `make bootstrap` et `make apply` jouent tous
+# les deux ce fichier (voir le Makefile pour la différence de connexion).
+- name: Configure the homelab VM
+  hosts: homelab-vm
+  gather_facts: true
+  roles:
+    - base
+    - ssh_host_key
+    - docker
+    - tailscale
+    - deploy
+    - stack

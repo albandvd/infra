@@ -1,0 +1,45 @@
+---
+# Restaure l'identité SSH permanente de la VM depuis SOPS, pour qu'une
+# reconstruction garde le même known_hosts (donc la même ligne codée en dur
+# dans .github/workflows/deploy.yml, et pas d'avertissement pour toi).
+#
+# Clé privée : no_log partout où elle transite. Elle n'est jamais affichée
+# ni journalisée, y compris en cas d'échec de la tâche.
+
+- name: Decrypt the pinned SSH host key pair
+  community.sops.load_vars:
+    file: "{{ role_path }}/../../../secrets/ssh_host_key.sops.yaml"
+    name: ssh_host_key_secrets
+  no_log: true
+
+- name: Install the pinned private host key
+  ansible.builtin.copy:
+    content: "{{ ssh_host_key_secrets.ssh_host_ed25519_key }}"
+    dest: /etc/ssh/ssh_host_ed25519_key
+    owner: root
+    group: root
+    mode: "0600"
+  become: true
+  no_log: true
+  notify: Restart sshd
+
+- name: Install the matching public host key
+  ansible.builtin.copy:
+    content: "{{ ssh_host_key_secrets.ssh_host_ed25519_key_pub }}"
+    dest: /etc/ssh/ssh_host_ed25519_key.pub
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  notify: Restart sshd
+
+# Sur une VM neuve, la clé que sshd présentait jusqu'ici était la clé
+# aléatoire générée au premier boot : la connexion Ansible en cours l'a
+# acceptée en mode tolérant (voir `make bootstrap`, phase 1). À partir d'ici,
+# sshd présente la clé épinglée, donc on force la reconnexion maintenant
+# plutôt que de laisser une tâche suivante échouer sur un host key mismatch.
+- name: Apply the sshd restart now, and reconnect
+  ansible.builtin.meta: flush_handlers
+
+- name: Reset the connection (pick up the pinned host key)
+  ansible.builtin.meta: reset_connection

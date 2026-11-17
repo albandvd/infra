@@ -1,0 +1,46 @@
+---
+# Inscrit la VM sur le tailnet avec tag:homelab, sous le nom homelab-vm.
+#
+# L'identifiant utilisé n'est PAS une clé d'auth classique (elle expire au
+# bout de 90 jours maximum, ce qui casserait une reconstruction plus tard) :
+# c'est un identifiant de confiance (OAuth client secret) limité à tag:homelab,
+# qui n'expire pas tant qu'il n'est pas révoqué dans la console. Voir le
+# README pour la marche à suivre exacte dans la console Tailscale.
+
+- name: Check whether the Tailscale apt repo is already configured
+  ansible.builtin.stat:
+    path: /etc/apt/sources.list.d/tailscale.list
+  register: tailscale_repo
+
+- name: Install Tailscale from the official script (first run only)
+  ansible.builtin.shell:
+    cmd: curl -fsSL https://tailscale.com/install.sh | sh
+  become: true
+  when: not tailscale_repo.stat.exists
+
+- name: Check current Tailscale status
+  ansible.builtin.command:
+    cmd: tailscale status --json
+  become: true
+  register: ts_status
+  changed_when: false
+  failed_when: false
+
+- name: Decrypt the Tailscale auth credential
+  community.sops.load_vars:
+    file: "{{ role_path }}/../../../secrets/tailscale.sops.yaml"
+    name: tailscale_secrets
+  no_log: true
+  when: (ts_status.rc != 0) or (ts_status.stdout | from_json).BackendState != "Running"
+
+- name: Join the tailnet (tag:homelab, hostname homelab-vm)
+  ansible.builtin.command:
+    cmd: >-
+      tailscale up
+      --auth-key={{ tailscale_secrets.tailscale_auth_key }}
+      --hostname=homelab-vm
+      --advertise-tags=tag:homelab
+      --ssh=false
+  become: true
+  no_log: true
+  when: (ts_status.rc != 0) or (ts_status.stdout | from_json).BackendState != "Running"

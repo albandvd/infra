@@ -1,0 +1,136 @@
+---
+# Base système : swap, mises à jour de sécurité automatiques, pare-feu,
+# durcissement SSH. Rien ici ne dépend d'un secret.
+
+- name: Check whether /swapfile already exists
+  ansible.builtin.stat:
+    path: /swapfile
+  register: swapfile_stat
+  become: true
+
+- name: Create the swap file ({{ swap_size_gb }} GiB)
+  ansible.builtin.command:
+    cmd: "fallocate -l {{ swap_size_gb }}G /swapfile"
+  become: true
+  when: not swapfile_stat.stat.exists
+
+- name: Restrict swap file permissions
+  ansible.builtin.file:
+    path: /swapfile
+    mode: "0600"
+  become: true
+
+- name: Check whether the swap file is already formatted as swap
+  ansible.builtin.command:
+    cmd: blkid -o value -s TYPE /swapfile
+  register: swapfile_type
+  changed_when: false
+  failed_when: false
+  become: true
+
+- name: Format the swap file
+  ansible.builtin.command:
+    cmd: mkswap /swapfile
+  become: true
+  when: swapfile_type.stdout != "swap"
+
+- name: Persist the swap file in /etc/fstab
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    line: "/swapfile none swap sw 0 0"
+    state: present
+  become: true
+
+- name: Activate all swap declared in fstab
+  ansible.builtin.command:
+    cmd: swapon --all
+  become: true
+  register: swapon_result
+  changed_when: "swapon_result.stdout | trim | length > 0"
+  failed_when: swapon_result.rc != 0
+
+- name: Set vm.swappiness
+  ansible.posix.sysctl:
+    name: vm.swappiness
+    value: "{{ vm_swappiness }}"
+    sysctl_file: /etc/sysctl.d/99-homelab.conf
+    state: present
+    reload: true
+  become: true
+
+- name: Install unattended-upgrades and ufw
+  ansible.builtin.apt:
+    name:
+      - unattended-upgrades
+      - ufw
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  become: true
+
+- name: Enable unattended-upgrades (periodic update + upgrade)
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+    mode: "0644"
+  become: true
+
+# --- Pare-feu ------------------------------------------------------------
+# Tout bloquer en entrée, sauf SSH via Tailscale et depuis le réseau interne
+# de Lima (192.168.5.0/24, pour que `limactl shell` reste un accès de
+# secours). Aucun port Docker n'est jamais publié sur l'hôte, donc rien ne
+# doit contourner ufw par ailleurs.
+
+- name: "ufw: default deny incoming"
+  community.general.ufw:
+    direction: incoming
+    policy: deny
+  become: true
+
+- name: "ufw: default allow outgoing"
+  community.general.ufw:
+    direction: outgoing
+    policy: allow
+  become: true
+
+- name: "ufw: allow SSH on tailscale0"
+  community.general.ufw:
+    rule: allow
+    port: "22"
+    proto: tcp
+    interface: tailscale0
+    direction: in
+  become: true
+
+- name: "ufw: allow SSH from the Lima internal network"
+  community.general.ufw:
+    rule: allow
+    port: "22"
+    proto: tcp
+    src: 192.168.5.0/24
+  become: true
+
+- name: "ufw: enable"
+  community.general.ufw:
+    state: enabled
+  become: true
+
+# --- Durcissement SSH ------------------------------------------------------
+# PasswordAuthentication no est déjà posé par l'image cloud Ubuntu (vérifié :
+# /etc/ssh/sshd_config.d/60-cloudimg-settings.conf) ; ce fichier le réaffirme
+# explicitement et interdit la connexion root, pour que ça ne dépende pas
+# d'un défaut qui pourrait changer avec l'image.
+
+- name: Harden sshd (keys only, no root login)
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/99-homelab.conf
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      PubkeyAuthentication yes
+    mode: "0644"
+  become: true
+  notify: Reload sshd

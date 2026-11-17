@@ -1,0 +1,30 @@
+---
+# Variables non secrètes. Rien ici ne donne accès à quoi que ce soit par
+# lui-même (c'est Tailscale ACL + les clés SSH qui protègent) : ces valeurs
+# peuvent être lues par n'importe qui, le repo est public.
+
+# Nom du tailnet, tel que donné par `tailscale status`. Sert à construire le
+# nom MagicDNS complet utilisé par la CI : deploy@homelab-vm.{{ homelab_tailnet }}
+homelab_tailnet: "taildce129.ts.net"
+
+# Base, swap
+swap_size_gb: 2
+vm_swappiness: 10
+
+# Docker
+docker_proxy_network: proxy
+
+# Déploiement par la CI
+deploy_user: deploy
+apps_root: /srv/apps
+homelab_deploy_script: /usr/local/bin/homelab-deploy
+
+# Fichier de confiance SSH dédié au repo (voir ansible/files/known_hosts) :
+# stable, reproductible, et c'est la même ligne qui est codée en dur dans
+# .github/workflows/deploy.yml. Utilisé pour TOUTES les connexions Ansible
+# (pas le known_hosts personnel de chacun), strict par défaut.
+#
+# `make bootstrap` (VM neuve, pas encore sur le tailnet) surcharge entièrement
+# ansible_ssh_common_args pour y ajouter le ProxyJump par le Mac mini : il doit
+# alors répéter ces deux options lui-même (voir le Makefile).
+ansible_ssh_common_args: "-o UserKnownHostsFile={{ playbook_dir }}/files/known_hosts -o StrictHostKeyChecking=yes"
