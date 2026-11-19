@@ -25,7 +25,10 @@
 
 - name: Install the matching public host key
   ansible.builtin.copy:
-    content: "{{ ssh_host_key_secrets.ssh_host_ed25519_key_pub }}"
+    # +"\n" : le fichier d'origine a un retour à la ligne final ; sans lui,
+    # cette tâche resterait "changed" à chaque apply (confirmé le
+    # 2026-11-19), redémarrant sshd pour rien.
+    content: "{{ ssh_host_key_secrets.ssh_host_ed25519_key_pub }}\n"
     dest: /etc/ssh/ssh_host_ed25519_key.pub
     owner: root
     group: root
