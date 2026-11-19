@@ -12,6 +12,13 @@ KNOWN_HOSTS := $(ANSIBLE_DIR)/files/known_hosts
 # son PATH n'est chargé qu'en shell de login (vérifié le 2026-11-17).
 LIMACTL     := /opt/homebrew/bin/limactl
 
+# Sur macOS, sops ne regarde ~/.config/sops/age/keys.txt que si
+# $XDG_CONFIG_HOME est positionné ; sinon il retombe sur
+# ~/Library/Application Support/sops/age/keys.txt (confirmé le 2026-11-19,
+# échec de déchiffrement sans cette variable). On fixe explicitement le
+# chemin documenté dans le README plutôt que de dépendre de ça.
+export SOPS_AGE_KEY_FILE := $(HOME)/.config/sops/age/keys.txt
+
 .PHONY: help collections bootstrap apply check gitleaks
 
 help:
@@ -63,4 +70,4 @@ check: collections
 	ansible-playbook -i $(INVENTORY) $(PLAYBOOK) --check --diff
 
 gitleaks:
-	gitleaks detect --source . --no-banner --redact
+	gitleaks git . --no-banner --redact

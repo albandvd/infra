@@ -7,4 +7,4 @@
 # âge public, pas de danger à la committer en clair.
 creation_rules:
   - path_regex: ^secrets/.*\.sops\.ya?ml$
-    age: AGE_PUBLIC_KEY_EN_ATTENTE
+    age: age1343t09qde4q762g3myleu5tmmgp5ajjxtydg4ugv3023p98njsqsgs8cck
