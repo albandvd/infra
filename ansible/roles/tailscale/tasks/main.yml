@@ -25,6 +25,11 @@
   register: ts_status
   changed_when: false
   failed_when: false
+  # command/shell n'exécutent rien du tout en --check par défaut (Ansible ne
+  # peut pas savoir qu'une lecture est sans danger) : ts_status restait vide,
+  # faisant échouer le from_json plus bas. Confirmé le 2026-11-28 contre la
+  # VM réelle. Cette lecture est sans effet de bord, donc sûre à forcer.
+  check_mode: false
 
 - name: Decrypt the Tailscale auth credential
   community.sops.load_vars:
