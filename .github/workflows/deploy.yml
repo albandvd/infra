@@ -80,8 +80,11 @@ jobs:
       - name: Connect to Tailscale
         uses: tailscale/github-action@v4.4.0
         with:
-          oauth-client-id: "TS_OIDC_CLIENT_ID_A_REMPLIR"
-          audience: "TS_OIDC_AUDIENCE_A_REMPLIR"
+          # Pas un secret : la sécurité vient de la signature OIDC de GitHub
+          # et de la correspondance du subject côté Tailscale, pas du
+          # secret de cette valeur (voir Tailscale > Trust credentials).
+          oauth-client-id: "TGTDjnCrZm11CNTRL-k5yfkbcCXc11CNTRL" # gitleaks:allow
+          audience: "api.tailscale.com/TGTDjnCrZm11CNTRL-k5yfkbcCXc11CNTRL"
           tags: tag:ci
 
       - name: Deploy (forced command on the VM validates everything else)
