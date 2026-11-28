@@ -4,12 +4,19 @@
 # commande forcée qui l'empêche de faire quoi que ce soit d'autre qu'appeler
 # le script de déploiement.
 
+# Shell normal, pas nologin : confirmé contre la VM réelle le 2026-11-28
+# (« This account is currently not available ») et dans sshd(8) — la
+# commande forcée de authorized_keys s'exécute via le shell de
+# l'utilisateur ("All commands are run under the user's login shell"), pas
+# indépendamment de lui. Avec nologin, rien ne s'exécute jamais : la
+# restriction vient entièrement de restrict,command= ci-dessous, pas du
+# shell. password: "!" bloque toute connexion par mot de passe.
 - name: Create the deploy user (no password, docker group)
   ansible.builtin.user:
     name: "{{ deploy_user }}"
     groups: docker
     append: true
-    shell: /usr/sbin/nologin
+    shell: /bin/bash
     password: "!"
     create_home: true
   become: true
