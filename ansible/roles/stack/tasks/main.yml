@@ -4,7 +4,7 @@
 - name: Clone infra (first run only)
   ansible.builtin.git:
     repo: https://github.com/albandvd/infra.git
-    dest: /home/adavid/infra
+    dest: "{{ ansible_facts['env']['HOME'] }}/infra"
     version: main
     update: false
   become: true
@@ -13,7 +13,7 @@
 - name: Update infra to the latest main (fast-forward only)
   ansible.builtin.git:
     repo: https://github.com/albandvd/infra.git
-    dest: /home/adavid/infra
+    dest: "{{ ansible_facts['env']['HOME'] }}/infra"
     version: main
     force: false
   become: true
@@ -29,7 +29,7 @@
 - name: Write ~/infra/.env (mode 600)
   ansible.builtin.copy:
     content: "CLOUDFLARE_TUNNEL_TOKEN={{ cloudflare_secrets.cloudflare_tunnel_token }}\n"
-    dest: /home/adavid/infra/.env
+    dest: "{{ ansible_facts['env']['HOME'] }}/infra/.env"
     owner: adavid
     group: adavid
     mode: "0600"
@@ -38,14 +38,34 @@
 
 - name: Start the base layer
   community.docker.docker_compose_v2:
-    project_src: /home/adavid/infra
+    project_src: "{{ ansible_facts['env']['HOME'] }}/infra"
     state: present
   become: true
   become_user: adavid
 
-- name: Start the whoami demo
+# `docker compose up -d` démarre aussi les conteneurs existants mais
+# arrêtés — exactement ce que Sablier fait exprès à whoami par inactivité.
+# Sans cette garde, chaque `make apply` réveillerait la démo, annulant
+# l'intérêt même de Sablier. Confirmé contre la VM réelle le 2026-11-28 :
+# whoami était endormi depuis 7 jours, et la tâche le réveillait en --check.
+# On ne déploie donc que si le conteneur n'a jamais existé ; une fois créé,
+# son cycle marche/dort appartient entièrement à Sablier.
+- name: Check whether the whoami demo has ever been deployed
+  ansible.builtin.command:
+    cmd: >-
+      docker compose
+      -f "{{ ansible_facts['env']['HOME'] }}/infra/examples/whoami/docker-compose.yml"
+      ps -a -q
+  become: true
+  become_user: adavid
+  register: whoami_existing
+  changed_when: false
+  check_mode: false
+
+- name: Start the whoami demo (first deployment only)
   community.docker.docker_compose_v2:
-    project_src: /home/adavid/infra/examples/whoami
+    project_src: "{{ ansible_facts['env']['HOME'] }}/infra/examples/whoami"
     state: present
   become: true
   become_user: adavid
+  when: whoami_existing.stdout | trim == ""
