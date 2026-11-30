@@ -176,18 +176,42 @@ demo is a leaf hostname, so it would buy nothing and commit their subdomains
 for a year.
 
 **CI can run exactly one thing, on its own account.** The `deploy` user has
-no password and a `nologin` shell; its only authorized key carries `restrict,
+no valid password; its only authorized key carries `restrict,
 command="/usr/local/bin/homelab-deploy"` — OpenSSH ignores whatever command
 the client asked for and runs that script instead, every time, no exceptions.
-The script itself re-validates both arguments against a strict regex before
-touching anything (see `scripts/homelab-deploy`). On top of that, Tailscale's
-ACLs let `tag:ci` reach `tag:homelab` on `tcp:22` only — nothing else, in
-either direction — so even a fully leaked CI SSH *and* Tailscale credential
-still can't reach the Traefik dashboard, Uptime Kuma's admin port, or
-anything else bound to the VM's loopback. And GitHub Actions never holds a
-Tailscale credential at all: it authenticates by workload identity
-federation, trading a GitHub-signed OIDC token (scoped to this exact repo and
-branch) for Tailscale access, each run.
+The restriction comes entirely from that `authorized_keys` entry, not from the
+shell: the forced command still runs *through* the user's login shell
+(sshd(8): "All commands are run under the user's login shell"), so the shell
+has to be a real one (`/bin/bash`) — `nologin` was tried first and silently
+defeats the whole mechanism, since it refuses to run anything regardless of
+what's asked of it. The script itself re-validates both arguments against a
+strict regex before touching anything (see `scripts/homelab-deploy`). On top
+of that, Tailscale's ACLs let `tag:ci` reach `tag:homelab` on `tcp:22`
+only — nothing else, in either direction — so even a fully leaked CI SSH
+*and* Tailscale credential still can't reach the Traefik dashboard, Uptime
+Kuma's admin port, or anything else bound to the VM's loopback. And GitHub
+Actions never holds a Tailscale credential at all: it authenticates by
+workload identity federation, trading a GitHub-signed OIDC token (scoped to
+this exact repo and branch) for Tailscale access, each run.
+
+**The OIDC subject includes numeric IDs, not just names.** Setting up the
+federation trust credential (Tailscale admin console → Trust credentials →
+Credential → OpenID Connect → issuer GitHub), the natural-looking subject
+`repo:albandvd/*:ref:refs/heads/main` was rejected every time with a 403 at
+token exchange. The console's own error page quotes the subject GitHub
+*actually* sent: `repo:albandvd@85735744/homepage@1475638256:ref:refs/heads/main`
+— GitHub now suffixes both the account and the repo with their immutable
+numeric IDs (so that renaming a repo can't inherit an old repo's trust by
+reusing its name). The account id is stable across every repo under this
+account; only the repo id changes. The working subject is:
+
+```
+repo:albandvd@85735744/*:ref:refs/heads/main
+```
+
+If this ever needs recreating, don't guess the subject — push once, let it
+fail, and the error page on the credential will quote the exact string to
+match.
 
 ## Adding a demo
 
