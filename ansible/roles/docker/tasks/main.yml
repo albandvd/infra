@@ -76,6 +76,19 @@
     groups: docker
     append: true
   become: true
+  register: adavid_docker_group
+
+# Sur une VM neuve, cet ajout arrive DANS le même run que les tâches
+# `docker compose` qui suivent : la connexion SSH déjà ouverte garde
+# l'ancienne liste de groupes jusqu'à une nouvelle connexion. Confirmé le
+# 2026-12-04 ("permission denied... docker.sock") lors du tout premier
+# bootstrap d'une VM neuve — invisible tant que adavid était déjà dans le
+# groupe avant même qu'Ansible n'existe (cas de toutes les VM déjà en place).
+# meta: reset_connection ne supporte pas `when` (confirmé le 2026-12-04) ;
+# la reconnexion est sans danger même quand rien n'a changé, donc toujours
+# inconditionnelle plutôt qu'un avertissement pour un gain minime.
+- name: Reconnect to pick up the new group membership
+  ansible.builtin.meta: reset_connection
 
 # community.docker.docker_network exécute sur la VM et parle au démon via le
 # SDK Python docker : il lui faut la bibliothèque, pas seulement le binaire.

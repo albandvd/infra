@@ -46,7 +46,7 @@ collections:
 #      strictement cette clé contre ansible/files/known_hosts (le même
 #      fichier, et la même ligne, que .github/workflows/deploy.yml).
 bootstrap: collections
-	@PORT=$$($(LIMACTL) list homelab --format '{{.SSHLocalPort}}' 2>/dev/null); \
+	@PORT=$$(ssh homelab $(LIMACTL) list homelab --format '{{.SSHLocalPort}}' 2>/dev/null); \
 	if [ -z "$$PORT" ]; then \
 	  echo "Port Lima introuvable (ssh homelab, limactl 2>&1) : la VM 'homelab' tourne-t-elle ?"; \
 	  exit 1; \
@@ -54,13 +54,11 @@ bootstrap: collections
 	echo "Port Lima découvert : $$PORT"; \
 	JUMP="-o ProxyJump=homelab -o Port=$$PORT"; \
 	echo "--- Phase 1/2 : restauration de la clé d'hôte (connexion tolérante) ---"; \
-	ansible-playbook -i $(INVENTORY) $(PLAYBOOK) --tags ssh_host_key \
-	  -e ansible_host=127.0.0.1 \
-	  -e ansible_ssh_common_args="$$JUMP -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=accept-new"; \
+	EXTRA1=$$(printf '{"ansible_host":"127.0.0.1","ansible_ssh_common_args":"%s -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=accept-new"}' "$$JUMP"); \
+	ansible-playbook -i $(INVENTORY) $(PLAYBOOK) --tags ssh_host_key -e "$$EXTRA1"; \
 	echo "--- Phase 2/2 : playbook complet, clé d'hôte vérifiée strictement ---"; \
-	ansible-playbook -i $(INVENTORY) $(PLAYBOOK) \
-	  -e ansible_host=127.0.0.1 \
-	  -e ansible_ssh_common_args="$$JUMP -o UserKnownHostsFile=$(KNOWN_HOSTS) -o StrictHostKeyChecking=yes"
+	EXTRA2=$$(printf '{"ansible_host":"127.0.0.1","ansible_ssh_common_args":"%s -o UserKnownHostsFile=%s -o StrictHostKeyChecking=yes -o HostKeyAlias=homelab-vm"}' "$$JUMP" "$(KNOWN_HOSTS)"); \
+	ansible-playbook -i $(INVENTORY) $(PLAYBOOK) -e "$$EXTRA2"
 
 # --- VM existante, déjà sur Tailscale ---------------------------------------
 apply: collections
