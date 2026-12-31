@@ -96,7 +96,7 @@ services:
     mem_limit: 128m
 
   sablier:
-    image: sablierapp/sablier:1.18.0
+    image: sablierapp/sablier:1.22.2
     restart: unless-stopped
     command: ["start"]
     depends_on: [socket-proxy-sablier]
