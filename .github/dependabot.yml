@@ -6,12 +6,15 @@ updates:
     schedule:
       interval: weekly
   # Images Docker du socle (Traefik, Sablier, Uptime Kuma, cloudflared,
-  # socket-proxy) et de la démo whoami.
-  - package-ecosystem: docker
+  # socket-proxy) et de la démo whoami. L'écosystème `docker` ne lit que des
+  # Dockerfile ; ce repo n'a que des docker-compose.yml, d'où
+  # `docker-compose` (confirmé en échec chaque semaine depuis la mise en
+  # place, le 12/19/26 déc 2026 : "No Dockerfiles nor Kubernetes YAML found").
+  - package-ecosystem: docker-compose
     directory: /
     schedule:
       interval: weekly
-  - package-ecosystem: docker
+  - package-ecosystem: docker-compose
     directory: /examples/whoami
     schedule:
       interval: weekly
