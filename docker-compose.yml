@@ -81,7 +81,7 @@ services:
     mem_limit: 64m
 
   traefik:
-    image: traefik:v3.7.18
+    image: traefik:v3.8.3
     restart: unless-stopped
     depends_on: [socket-proxy-traefik]
     # Rien sur 0.0.0.0. Le dashboard n'est joignable que depuis la VM :
