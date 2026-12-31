@@ -1,10 +1,15 @@
 # Workflow réutilisable : construit l'image ARM64 d'un projet, la pousse sur
 # GHCR, puis demande à la VM de se redéployer sur ce commit exact.
 #
+# Référencé par tag (@v1), pas par @main : un commit cassé sur main ne doit
+# pas casser le déploiement de tous les projets qui appellent ce workflow.
+# Avancer le tag (ou en créer un v2) est un choix délibéré, pas un effet de
+# bord d'un `git push` ordinaire sur infra.
+#
 # Un projet l'appelle avec (voir README > "Add a new demo") :
 #   jobs:
 #     deploy:
-#       uses: albandvd/infra/.github/workflows/deploy.yml@main
+#       uses: albandvd/infra/.github/workflows/deploy.yml@v1
 #       permissions:
 #         contents: read
 #         packages: write

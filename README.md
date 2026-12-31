@@ -278,7 +278,7 @@ on:
 
 jobs:
   deploy:
-    uses: albandvd/infra/.github/workflows/deploy.yml@main
+    uses: albandvd/infra/.github/workflows/deploy.yml@v1
     permissions:
       contents: read
       packages: write
