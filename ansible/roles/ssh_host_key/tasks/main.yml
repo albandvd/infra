@@ -6,6 +6,25 @@
 # Clé privée : no_log partout où elle transite. Elle n'est jamais affichée
 # ni journalisée, y compris en cas d'échec de la tâche.
 
+# `limactl start` génère un nouvel instance-id cloud-init à chaque démarrage
+# de la VM (confirmé le 2026-12-31 : 6 instance-ids différents dans
+# /var/lib/cloud/instances pour une VM jamais reconstruite). Le module `ssh`
+# de cloud-init traite ça comme une "nouvelle" instance et supprime puis
+# régénère les clés d'hôte à chaque boot — donc à chaque coupure de courant,
+# pas seulement à la reconstruction. Sans ce drop-in, la tâche de
+# restauration ci-dessous doit être rejouée après chaque redémarrage, et
+# toute connexion (Ansible, la CI, `ssh homelab-vm`) échoue entre-temps sur
+# un host key mismatch.
+- name: Stop cloud-init from deleting/regenerating SSH host keys on every boot
+  ansible.builtin.copy:
+    dest: /etc/cloud/cloud.cfg.d/99-keep-ssh-host-keys.cfg
+    content: |
+      # Posé par le rôle ssh_host_key (infra). cloud-init régénère sinon
+      # les clés d'hôte SSH à chaque boot (nouvel instance-id Lima).
+      ssh_deletekeys: false
+    mode: "0644"
+  become: true
+
 - name: Decrypt the pinned SSH host key pair
   community.sops.load_vars:
     file: "{{ role_path }}/../../../secrets/ssh_host_key.sops.yaml"
